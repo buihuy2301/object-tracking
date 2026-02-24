@@ -7,7 +7,6 @@ Description:
 """
 
 import time
-import json
 from pathlib import Path
 from dataclasses import dataclass
 from typing import Tuple, Optional, List
@@ -120,7 +119,12 @@ def main() -> None:
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Example: red color range (adjust as needed)
+    # HSV range for detecting red color.
+    # In OpenCV, Hue ∈ [0,179], and red lies near both ends of the hue circle.
+    # Here we use the lower red range (0–10) to capture bright red tones.
+    # S >= 120 removes low-saturation colors (e.g., gray/white noise).
+    # V >= 70 removes very dark regions (shadow areas).
+    # Note: For more robust red detection, an additional range (170–179) should be combined.
     lower_red = (0, 120, 70)
     upper_red = (10, 255, 255)
 
@@ -133,6 +137,7 @@ def main() -> None:
 
     total_runtime = 0.0
     successful_detections = 0
+    processed_images = 0
 
     global_start = time.perf_counter()
 
@@ -140,10 +145,11 @@ def main() -> None:
         image = cv2.imread(str(img_path))
 
         if image is None:
-            continue  # why: skip corrupted image
+            continue  # why: skip unreadable image
+
+        processed_images += 1
 
         detection = segmenter.detect(image)
-
         total_runtime += detection.runtime_ms
 
         if detection.bounding_box is not None:
@@ -151,32 +157,30 @@ def main() -> None:
 
         stem = img_path.stem
 
-        # Save mask
         mask_path = OUTPUT_DIR / f"{stem}_mask.png"
         cv2.imwrite(str(mask_path), detection.mask)
 
-        # Save bounding box metadata
-        result_data = {
-            "image_name": img_path.name,
-            "bounding_box": detection.bounding_box,
-            "runtime_ms": detection.runtime_ms,
-        }
-
-        json_path = OUTPUT_DIR / f"{stem}.json"
-        with open(json_path, "w", encoding="utf-8") as f:
-            json.dump(result_data, f, indent=4)
+        output_image = draw_detection(image, detection)
+        output_path = OUTPUT_DIR / img_path.name
+        cv2.imwrite(str(output_path), output_image)
 
     global_end = time.perf_counter()
 
-    total_images = len(image_paths)
-    avg_runtime = total_runtime / total_images
+    total_time = global_end - global_start
+    avg_runtime = total_runtime / processed_images if processed_images > 0 else 0.0
 
-    print("========== Batch Detection Report ==========")
-    print(f"Total images: {total_images}")
+    print("\n========== Batch Detection Report ==========")
+    print(f"Total images found: {len(image_paths)}")
+    print(f"Images processed: {processed_images}")
     print(f"Successful detections: {successful_detections}")
+    print(
+        f"Detection rate: {successful_detections / processed_images:.2%}"
+        if processed_images
+        else "Detection rate: 0%"
+    )
     print(f"Average runtime per image: {avg_runtime:.2f} ms")
-    print(f"Total processing time: {(global_end - global_start):.2f} s")
-    print("Results saved to:", OUTPUT_DIR.resolve())
+    print(f"Total wall time: {total_time:.2f} s")
+    print(f"Results saved to: {OUTPUT_DIR.resolve()}")
 
 
 if __name__ == "__main__":
